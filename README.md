@@ -59,6 +59,10 @@ Also check, in your ArionPay store settings, that **Old ArionPay (v1) integratio
 - The gateway sends ArionPay the invoice number, amount and currency. It does not send your client's name or email.
 - Keys and secrets are stored like FOSSBilling's other gateway secrets and are not shown again in the admin area.
 
+## Changes
+
+- **1.0.1**: In test mode, payments of test invoices are confirmed by the webhook again. Since ArionPay 2.0.78 their webhooks carry `"test": true`, and the gateway took them for "Send test webhook" events and ignored them. A webhook of a test invoice while the gateway is in live mode is now answered 200 and written to the log (it was 409, which ArionPay retries for 3 days and then counts as failed). Nothing is paid, as before.
+
 ## Build from source
 
 The release zip is made with `python3 build.py`. It copies the [ArionPay PHP library](https://github.com/ArionPay-Dev/arionpay-php) into the plugin first, from a folder named `arionpay-php` next to this one:

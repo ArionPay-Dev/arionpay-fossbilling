@@ -18,7 +18,7 @@ require_once __DIR__ . '/ArionPay/arionpay-php/autoload.php';
 
 class Payment_Adapter_ArionPay extends Payment_AdapterAbstract implements FOSSBilling\InjectionAwareInterface
 {
-    public const VERSION = '1.0.0';
+    public const VERSION = '1.0.1';
 
     /** Fiat currencies ArionPay can price an invoice in. */
     public const CURRENCIES = ['USD', 'EUR', 'GBP', 'CAD', 'AUD', 'CHF', 'JPY', 'TRY', 'AED', 'INR', 'BRL', 'RUB', 'CNY', 'SGD', 'HKD', 'KRW', 'MXN', 'PLN', 'SEK', 'NOK', 'ZAR'];
@@ -140,8 +140,11 @@ class Payment_Adapter_ArionPay extends Payment_AdapterAbstract implements FOSSBi
             throw new Payment_Exception('ArionPay webhook refused: :reason', [':reason' => $e->getMessage()], 401);
         }
 
-        // "Send test webhook" events describe a made-up invoice: verified, then forgotten.
-        if (ArionPay\Webhook::isTestEvent($event) || !in_array($event['type'], ArionPay\Webhook::EVENT_TYPES, true)) {
+        // "Send test webhook" events (ids evt_test_... and inv_test_...) describe a made-up invoice: verified, then forgotten.
+        // Not the top-level "test" flag: since ArionPay 2.0.78 real events of test invoices carry it too, and in test
+        // mode those still pay the invoice (in live mode a test invoice is refused below, the mode is read every time).
+        $sample = str_starts_with((string) $event['id'], 'evt_test_') || str_starts_with((string) ($event['data']['invoice']['id'] ?? ''), 'inv_test_');
+        if ($sample || !in_array($event['type'], ArionPay\Webhook::EVENT_TYPES, true)) {
             $this->di['db']->trash($tx);
 
             return;
@@ -157,6 +160,14 @@ class Payment_Adapter_ArionPay extends Payment_AdapterAbstract implements FOSSBi
             return;
         }
         $invoice = $this->di['db']->findOne('Invoice', 'id = :id', [':id' => $invoiceId]);
+        if (!empty($remote['test']) && !$this->config['test_mode']) {
+            // Anyone can pay a test invoice with pretend money on its checkout page. The gateway is now in live mode:
+            // nothing is paid. Answered as received (not an error ArionPay would retry for 3 days), noted in the log.
+            $this->di['logger']->warning('ArionPay: invoice %s is a TEST invoice (paid with pretend money, no real payment) and this gateway is now in live mode, so FOSSBilling invoice #%s was NOT paid.', (string) ($remote['id'] ?? ''), $invoiceId);
+            $this->di['db']->trash($tx);
+
+            return;
+        }
         if (!$invoice instanceof Model_Invoice || !hash_equals((string) $invoice->hash, (string) ($metadata['fossbilling_invoice_hash'] ?? ''))
             || (bool) ($remote['test'] ?? false) !== (bool) $this->config['test_mode']) {
             throw new Payment_Exception('ArionPay webhook does not match a FOSSBilling invoice of this gateway (wrong invoice, or test/live mode differs)', [], 409);
